@@ -73,6 +73,8 @@ function markerClass(e: Ev): string | null {
       return e.a.ok ? "bg-primary" : "bg-red-400";
     case "HINT":
       return "bg-amber-400";
+    case "SKIP":
+      return "bg-violet-400";
     case "RESET":
     case "SETUP":
       return "bg-sky-400";
@@ -510,6 +512,8 @@ function describe(e: Ev, stepTitle: (id: string | null) => string) {
           return `${stepTitle(e.a.stepId)} solved (auto-check)`;
         case "HINT":
           return `hint ${e.a.detail ?? ""} for ${stepTitle(e.a.stepId)}${e.a.ok === false ? " (after solving)" : ""}`;
+        case "SKIP":
+          return `${stepTitle(e.a.stepId)} marked done by the teacher`;
         case "RESET":
           return `reset the exercise folder${e.a.ok === false ? " (failed)" : ""}`;
         case "SETUP":

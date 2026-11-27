@@ -3,10 +3,11 @@ import { z } from "zod";
 
 import { assignmentWhere, classWhere, isAdmin } from "~/server/access";
 import { createTRPCRouter, teacherProcedure } from "~/server/api/trpc";
+import { logActivity } from "~/server/assignments/activity";
 import { ingestCommandLog } from "~/server/assignments/command-log";
 import { parsePasteDetail } from "~/server/assignments/paste-events";
 import { recomputeAttemptById } from "~/server/assignments/recompute";
-import { itemMaxPoints } from "~/server/assignments/scoring";
+import { itemMaxPoints, stepEarned } from "~/server/assignments/scoring";
 import { type db as Db } from "~/server/db";
 import { HOME } from "~/server/exercises/run";
 import { runner } from "~/server/runner";
@@ -175,6 +176,67 @@ export const manageRouter = createTRPCRouter({
     .mutation(async ({ ctx, input }) => {
       const att = await loadAttempt(ctx, input.attemptId);
       await ctx.db.attempt.delete({ where: { id: att.id } });
+    }),
+
+  /**
+   * Mark one step as done for the student (skip). The step counts as
+   * passed like a passing check: its points (minus the hint penalty for
+   * hints already revealed), and the next step unlocks.
+   */
+  markStepDone: teacherProcedure
+    .input(z.object({ attemptId: z.string(), stepId: z.string() }))
+    .mutation(async ({ ctx, input }) => {
+      const att = await loadAttempt(ctx, input.attemptId);
+      const full = await ctx.db.attempt.findUniqueOrThrow({
+        where: { id: att.id },
+        select: {
+          assignmentItem: {
+            select: {
+              assignment: { select: { hintPenalty: true } },
+              exercise: {
+                select: {
+                  steps: {
+                    where: { id: input.stepId },
+                    select: { id: true, points: true },
+                  },
+                },
+              },
+            },
+          },
+        },
+      });
+      const step = full.assignmentItem.exercise.steps[0];
+      if (!step) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Step not found." });
+      }
+      const key = { attemptId: att.id, stepId: step.id };
+      const row = await ctx.db.attemptStep.findUnique({
+        where: { attemptId_stepId: key },
+        select: { status: true, hintsUsed: true },
+      });
+      if (row?.status === "PASSED") return;
+      const hints = row?.hintsUsed ?? 0;
+      const data = {
+        status: "PASSED" as const,
+        score: stepEarned(
+          step.points,
+          full.assignmentItem.assignment.hintPenalty,
+          hints,
+        ),
+        hintsAtPass: hints,
+        passedAt: new Date(),
+      };
+      await ctx.db.attemptStep.upsert({
+        where: { attemptId_stepId: key },
+        create: { ...key, ...data },
+        update: data,
+      });
+      await logActivity(ctx.db, att.id, {
+        type: "SKIP",
+        stepId: step.id,
+        ok: true,
+      });
+      await recomputeAttemptById(ctx.db, att.id);
     }),
 
   /** Manual points (null = back to the computed score). */

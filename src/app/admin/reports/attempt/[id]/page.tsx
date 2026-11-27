@@ -19,6 +19,7 @@ import { formatDateTime } from "~/lib/format";
 import { cn } from "~/lib/utils";
 import { api } from "~/trpc/server";
 import { AttemptActions } from "./attempt-actions";
+import { MarkStepDone } from "./mark-step-done";
 import { SessionReplay } from "./session-replay";
 
 const timeFmt = new Intl.DateTimeFormat("en-GB", {
@@ -268,6 +269,13 @@ export default async function AttemptPage({
                       >
                         {s.earned}/{s.points}
                       </span>
+                      {s.status !== "PASSED" && (
+                        <MarkStepDone
+                          attemptId={a.id}
+                          stepId={s.id}
+                          title={`${s.index + 1}. ${s.title}`}
+                        />
+                      )}
                     </summary>
                     <CheckHistory
                       runs={s.checkHistory}
@@ -411,6 +419,16 @@ export default async function AttemptPage({
             exam={a.assignment.mode === "EXAM"}
             submittedAt={a.assignment.submittedAt}
           />
+          {a.steps.length === 1 && a.steps[0]!.status !== "PASSED" && (
+            <div className="flex justify-end">
+              <MarkStepDone
+                attemptId={a.id}
+                stepId={a.steps[0]!.id}
+                title={a.steps[0]!.title}
+                label="Mark exercise as done"
+              />
+            </div>
+          )}
         </div>
       </div>
     </div>

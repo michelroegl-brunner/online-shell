@@ -16,6 +16,8 @@ export const ACTIVITY_TYPES = [
   "AUTOCHECK",
   "HINT",
   "RESET",
+  /** Teacher marked a step as done (skip) */
+  "SKIP",
 ] as const;
 export type ActivityType = (typeof ACTIVITY_TYPES)[number];
 
