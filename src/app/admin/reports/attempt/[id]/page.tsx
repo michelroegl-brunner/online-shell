@@ -269,11 +269,12 @@ export default async function AttemptPage({
                       >
                         {s.earned}/{s.points}
                       </span>
-                      {s.status !== "PASSED" && (
+                      {(s.status !== "PASSED" || s.skipped) && (
                         <MarkStepDone
                           attemptId={a.id}
                           stepId={s.id}
                           title={`${s.index + 1}. ${s.title}`}
+                          undo={s.skipped}
                         />
                       )}
                     </summary>
@@ -419,16 +420,22 @@ export default async function AttemptPage({
             exam={a.assignment.mode === "EXAM"}
             submittedAt={a.assignment.submittedAt}
           />
-          {a.steps.length === 1 && a.steps[0]!.status !== "PASSED" && (
-            <div className="flex justify-end">
-              <MarkStepDone
-                attemptId={a.id}
-                stepId={a.steps[0]!.id}
-                title={a.steps[0]!.title}
-                label="Mark exercise as done"
-              />
-            </div>
-          )}
+          {a.steps.length === 1 &&
+            (a.steps[0]!.status !== "PASSED" || a.steps[0]!.skipped) && (
+              <div className="flex justify-end">
+                <MarkStepDone
+                  attemptId={a.id}
+                  stepId={a.steps[0]!.id}
+                  title={a.steps[0]!.title}
+                  undo={a.steps[0]!.skipped}
+                  label={
+                    a.steps[0]!.skipped
+                      ? "Undo “marked as done”"
+                      : "Mark exercise as done"
+                  }
+                />
+              </div>
+            )}
         </div>
       </div>
     </div>

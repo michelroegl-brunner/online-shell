@@ -239,6 +239,43 @@ export const manageRouter = createTRPCRouter({
       await recomputeAttemptById(ctx.db, att.id);
     }),
 
+  /** Undo markStepDone: the step is open again (no points). */
+  undoStepDone: teacherProcedure
+    .input(z.object({ attemptId: z.string(), stepId: z.string() }))
+    .mutation(async ({ ctx, input }) => {
+      const att = await loadAttempt(ctx, input.attemptId);
+      const last = await ctx.db.attemptEvent.findFirst({
+        where: {
+          attemptId: att.id,
+          stepId: input.stepId,
+          type: { in: ["SKIP", "UNSKIP"] },
+        },
+        orderBy: [{ at: "desc" }, { id: "desc" }],
+        select: { type: true },
+      });
+      if (last?.type !== "SKIP") {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "This step wasn't marked done by a teacher.",
+        });
+      }
+      await ctx.db.attemptStep.updateMany({
+        where: { attemptId: att.id, stepId: input.stepId, status: "PASSED" },
+        data: {
+          status: "IN_PROGRESS",
+          score: null,
+          hintsAtPass: null,
+          passedAt: null,
+        },
+      });
+      await logActivity(ctx.db, att.id, {
+        type: "UNSKIP",
+        stepId: input.stepId,
+        ok: false,
+      });
+      await recomputeAttemptById(ctx.db, att.id);
+    }),
+
   /** Manual points (null = back to the computed score). */
   setScore: teacherProcedure
     .input(

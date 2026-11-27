@@ -74,6 +74,7 @@ function markerClass(e: Ev): string | null {
     case "HINT":
       return "bg-amber-400";
     case "SKIP":
+    case "UNSKIP":
       return "bg-violet-400";
     case "RESET":
     case "SETUP":
@@ -514,6 +515,8 @@ function describe(e: Ev, stepTitle: (id: string | null) => string) {
           return `hint ${e.a.detail ?? ""} for ${stepTitle(e.a.stepId)}${e.a.ok === false ? " (after solving)" : ""}`;
         case "SKIP":
           return `${stepTitle(e.a.stepId)} marked done by the teacher`;
+        case "UNSKIP":
+          return `teacher undid "done" for ${stepTitle(e.a.stepId)}`;
         case "RESET":
           return `reset the exercise folder${e.a.ok === false ? " (failed)" : ""}`;
         case "SETUP":

@@ -18,6 +18,8 @@ export const ACTIVITY_TYPES = [
   "RESET",
   /** Teacher marked a step as done (skip) */
   "SKIP",
+  /** Teacher undid a SKIP */
+  "UNSKIP",
 ] as const;
 export type ActivityType = (typeof ACTIVITY_TYPES)[number];
 

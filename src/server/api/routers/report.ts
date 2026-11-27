@@ -505,6 +505,16 @@ export const reportRouter = createTRPCRouter({
             hintsUsed: p?.hintsUsed ?? 0,
             hintCount: st.hints.length,
             passedAt: p?.passedAt ?? null,
+            /** Solved because the teacher marked it done (undo possible). */
+            skipped:
+              p?.status === "PASSED" &&
+              att.activity
+                .filter(
+                  (e) =>
+                    e.stepId === st.id &&
+                    (e.type === "SKIP" || e.type === "UNSKIP"),
+                )
+                .at(-1)?.type === "SKIP",
             checkOutput: p?.checkOutput ?? null,
             /** Every check on this step, oldest first. */
             checkHistory: att.activity
