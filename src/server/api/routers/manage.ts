@@ -3,7 +3,6 @@ import { z } from "zod";
 
 import { assignmentWhere, classWhere, isAdmin } from "~/server/access";
 import { createTRPCRouter, teacherProcedure } from "~/server/api/trpc";
-import { logActivity } from "~/server/assignments/activity";
 import { ingestCommandLog } from "~/server/assignments/command-log";
 import { parsePasteDetail } from "~/server/assignments/paste-events";
 import { recomputeAttemptById } from "~/server/assignments/recompute";
@@ -226,16 +225,18 @@ export const manageRouter = createTRPCRouter({
         hintsAtPass: hints,
         passedAt: new Date(),
       };
-      await ctx.db.attemptStep.upsert({
-        where: { attemptId_stepId: key },
-        create: { ...key, ...data },
-        update: data,
-      });
-      await logActivity(ctx.db, att.id, {
-        type: "SKIP",
-        stepId: step.id,
-        ok: true,
-      });
+      // Written directly (not logActivity): undoStepDone relies on this
+      // event, so it must not be dropped by the per-attempt event cap.
+      await ctx.db.$transaction([
+        ctx.db.attemptStep.upsert({
+          where: { attemptId_stepId: key },
+          create: { ...key, ...data },
+          update: data,
+        }),
+        ctx.db.attemptEvent.create({
+          data: { attemptId: att.id, type: "SKIP", stepId: step.id, ok: true },
+        }),
+      ]);
       await recomputeAttemptById(ctx.db, att.id);
     }),
 
@@ -259,20 +260,26 @@ export const manageRouter = createTRPCRouter({
           message: "This step wasn't marked done by a teacher.",
         });
       }
-      await ctx.db.attemptStep.updateMany({
-        where: { attemptId: att.id, stepId: input.stepId, status: "PASSED" },
-        data: {
-          status: "IN_PROGRESS",
-          score: null,
-          hintsAtPass: null,
-          passedAt: null,
-        },
-      });
-      await logActivity(ctx.db, att.id, {
-        type: "UNSKIP",
-        stepId: input.stepId,
-        ok: false,
-      });
+      // Same as SKIP: never capped, written together with the step.
+      await ctx.db.$transaction([
+        ctx.db.attemptStep.updateMany({
+          where: { attemptId: att.id, stepId: input.stepId, status: "PASSED" },
+          data: {
+            status: "IN_PROGRESS",
+            score: null,
+            hintsAtPass: null,
+            passedAt: null,
+          },
+        }),
+        ctx.db.attemptEvent.create({
+          data: {
+            attemptId: att.id,
+            type: "UNSKIP",
+            stepId: input.stepId,
+            ok: false,
+          },
+        }),
+      ]);
       await recomputeAttemptById(ctx.db, att.id);
     }),
 
