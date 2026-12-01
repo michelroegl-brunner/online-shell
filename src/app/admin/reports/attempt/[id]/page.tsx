@@ -6,12 +6,14 @@ import {
   ClipboardX,
   EyeOff,
   FolderOpen,
+  Lightbulb,
   MonitorPlay,
   XCircle,
 } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import { Markdown } from "~/components/markdown";
 import { WatchTerminal } from "~/components/terminal/watch-terminal";
 import { Badge } from "~/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
@@ -278,6 +280,11 @@ export default async function AttemptPage({
                         />
                       )}
                     </summary>
+                    <StepTask
+                      description={s.description}
+                      hints={s.hints}
+                      hintsUsed={s.hintsUsed}
+                    />
                     <CheckHistory
                       runs={s.checkHistory}
                       fallback={s.checkOutput}
@@ -287,6 +294,24 @@ export default async function AttemptPage({
               </CardContent>
             </Card>
           )}
+
+          {a.steps.length === 1 &&
+            (a.steps[0]!.description.trim() ||
+              a.steps[0]!.hints.length > 0) && (
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-base">Task</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <StepTask
+                    description={a.steps[0]!.description}
+                    hints={a.steps[0]!.hints}
+                    hintsUsed={a.steps[0]!.hintsUsed}
+                    bare
+                  />
+                </CardContent>
+              </Card>
+            )}
 
           {a.steps.length <= 1 && a.checkOutput !== null && (
             <Card>
@@ -438,6 +463,55 @@ export default async function AttemptPage({
             )}
         </div>
       </div>
+    </div>
+  );
+}
+
+/** The step's task text and hints, as the student sees them. */
+function StepTask({
+  description,
+  hints,
+  hintsUsed,
+  bare = false,
+}: {
+  description: string;
+  hints: string[];
+  hintsUsed: number;
+  bare?: boolean;
+}) {
+  if (!description.trim() && hints.length === 0) return null;
+  return (
+    <div
+      className={cn(
+        "flex flex-col gap-3",
+        !bare && "bg-muted/20 mt-2 rounded-md border p-3",
+      )}
+    >
+      {description.trim() && <Markdown>{description}</Markdown>}
+      {hints.length > 0 && (
+        <ol className="flex flex-col gap-1.5">
+          {hints.map((h, i) => {
+            const used = i < hintsUsed;
+            return (
+              <li key={i} className="flex gap-2 text-sm">
+                <Lightbulb
+                  className={cn(
+                    "mt-0.5 size-3.5 shrink-0",
+                    used ? "text-amber-400" : "text-muted-foreground/50",
+                  )}
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="text-muted-foreground text-xs">
+                    Hint {i + 1}
+                    {used ? " · opened by the student" : ""}
+                  </div>
+                  <Markdown>{h}</Markdown>
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      )}
     </div>
   );
 }

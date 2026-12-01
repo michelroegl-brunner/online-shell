@@ -1,7 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
-import { parseVars } from "~/lib/variables";
+import { parseVars, renderVars } from "~/lib/variables";
 import { assignmentWhere, classWhere } from "~/server/access";
 import { createTRPCRouter, teacherProcedure } from "~/server/api/trpc";
 import { parsePasteDetail } from "~/server/assignments/paste-events";
@@ -391,6 +391,7 @@ export const reportRouter = createTRPCRouter({
                     select: {
                       id: true,
                       title: true,
+                      description: true,
                       points: true,
                       hints: true,
                     },
@@ -447,6 +448,7 @@ export const reportRouter = createTRPCRouter({
       });
       if (!att) throw new TRPCError({ code: "NOT_FOUND" });
       const item = att.assignmentItem;
+      const vars = parseVars(att.vars);
       const extra = item.assignment.extensions.find(
         (e) => e.userId === att.user.id,
       )?.extraMinutes;
@@ -487,6 +489,9 @@ export const reportRouter = createTRPCRouter({
             id: st.id,
             index,
             title: st.title,
+            /** The task as the student sees it (their values filled in). */
+            description: renderVars(st.description, vars),
+            hints: st.hints.map((h) => renderVars(h, vars)),
             points: scale(st.points),
             /** Points the step gave (hint penalty applied); 0 = not solved. */
             earned:
@@ -556,7 +561,7 @@ export const reportRouter = createTRPCRouter({
           ? Math.round(minutesBetween(att.startedAt, att.finishedAt))
           : null,
         /** The student's values for the exercise's variables. */
-        vars: parseVars(att.vars),
+        vars,
         /** Checks, hints, resets… for the session replay. */
         activity: att.activity.map((e) => ({
           id: e.id.toString(),
