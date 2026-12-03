@@ -46,6 +46,7 @@ import {
   controlRevoke,
   openSession,
   openTerminals,
+  sessionInput,
   sessionOutput,
   sessionResize,
 } from "./watch.js";
@@ -489,6 +490,7 @@ async function attach(
         return;
       }
       touch(userId);
+      sessionInput(session);
       stream.write(buf);
       return;
     }
@@ -504,6 +506,7 @@ async function attach(
       } else if (msg.type === "run") {
         if (msg.what === "script" && !msg.file) return;
         touch(userId);
+        sessionInput(session);
         // Ctrl+C first (a running program / a half-typed line); the tty
         // drops pending input on SIGINT, so type the command a bit later.
         stream.write("\x03");

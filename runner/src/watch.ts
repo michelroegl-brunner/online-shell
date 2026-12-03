@@ -9,8 +9,10 @@ import { recentCommands } from "./commands.js";
  * Every student terminal registers a Session here. Its output goes to the
  * student as before and is also kept in a small ring buffer and fanned out
  * to watchers. A watcher follows one student (not one terminal): it sees
- * the most recently opened terminal of that student and switches when that
- * one closes or a new one opens.
+ * the terminal the student used last (typed in, or opened most recently)
+ * and switches as soon as the student types in another one or the shown
+ * one closes. Students often keep several tabs open, so "newest" alone
+ * would leave the teacher looking at a terminal nobody uses.
  *
  * Watching is never secret: the student is told how many people watch
  * (`{type:"watched"}`).
@@ -27,9 +29,13 @@ import { recentCommands } from "./commands.js";
  *   {type:"size", cols, rows}          the student's terminal was resized
  *   {type:"waiting"}                   no terminal open right now
  *   {type:"control", state}            none | pending | granted | denied | busy
+ *   {type:"pong"}                      answer to the watcher's ping
  * From the watcher:
  *   binary                             keystrokes (only used while granted)
  *   {type:"request-control"} / {type:"release-control"}
+ *   {type:"ping"}                      liveness check (browsers can't see
+ *                                      WebSocket pings; a proxy may drop
+ *                                      the connection without a close)
  * To the student:
  *   {type:"control-request", by}       show "allow / deny"
  *   {type:"control", active, by}       a teacher is (no longer) typing
@@ -47,6 +53,8 @@ export type Session = {
   cols: number;
   rows: number;
   startedAt: number;
+  /** Last time the student typed here (or opened it). */
+  lastUsed: number;
   chunks: Buffer[];
   bytes: number;
   student: WebSocket;
@@ -66,7 +74,14 @@ const sendJson = (ws: WebSocket, msg: unknown) => {
   if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
 };
 
-const latest = (userId: string) => sessionsByUser.get(userId)?.at(-1);
+/** The terminal the student used last; on a tie the newest one. */
+function active(userId: string) {
+  let best: Session | undefined;
+  for (const s of sessionsByUser.get(userId) ?? []) {
+    if (!best || s.lastUsed >= best.lastUsed) best = s;
+  }
+  return best;
+}
 
 function tellStudent(userId: string) {
   const count = watchersByUser.get(userId)?.size ?? 0;
@@ -120,6 +135,7 @@ export function openSession(
     cols,
     rows,
     startedAt: Date.now(),
+    lastUsed: Date.now(),
     chunks: [],
     bytes: 0,
     student,
@@ -130,7 +146,7 @@ export function openSession(
   const list = sessionsByUser.get(userId) ?? [];
   list.push(s);
   sessionsByUser.set(userId, list);
-  // Watchers follow the newest terminal.
+  // A newly opened terminal is the one in use.
   for (const w of watchersByUser.get(userId) ?? []) show(w, s);
   const count = watchersByUser.get(userId)?.size ?? 0;
   if (count) sendJson(student, { type: "watched", count });
@@ -150,6 +166,20 @@ export function sessionOutput(s: Session, chunk: Buffer) {
   }
 }
 
+/**
+ * The student typed into `s`. If watchers show another of their terminals,
+ * switch them here (not those asking for / holding control of theirs).
+ */
+export function sessionInput(s: Session) {
+  s.lastUsed = Date.now();
+  for (const w of watchersByUser.get(s.userId) ?? []) {
+    const cur = watching.get(w);
+    if (cur === s) continue;
+    if (cur && (cur.pending === w || cur.controller === w)) continue;
+    show(w, s);
+  }
+}
+
 export function sessionResize(s: Session, cols: number, rows: number) {
   s.cols = cols;
   s.rows = rows;
@@ -163,7 +193,7 @@ export function closeSession(s: Session) {
   if (list.length) sessionsByUser.set(s.userId, list);
   else sessionsByUser.delete(s.userId);
   for (const w of watchersByUser.get(s.userId) ?? []) {
-    if (watching.get(w) === s) show(w, latest(s.userId));
+    if (watching.get(w) === s) show(w, active(s.userId));
   }
 }
 
@@ -193,6 +223,7 @@ export function controlRevoke(s: Session) {
 const watcherMsg = z.discriminatedUnion("type", [
   z.object({ type: z.literal("request-control") }),
   z.object({ type: z.literal("release-control") }),
+  z.object({ type: z.literal("ping") }),
 ]);
 
 /** A teacher starts watching `userId`. */
@@ -201,16 +232,15 @@ export function addWatcher(userId: string, ws: WebSocket, name: string) {
   const set = watchersByUser.get(userId) ?? new Set<Watcher>();
   set.add(w);
   watchersByUser.set(userId, set);
-  show(w, latest(userId));
+  show(w, active(userId));
   tellStudent(userId);
 
   ws.on("message", (data: RawData, isBinary: boolean) => {
-    const s = watching.get(w);
-    if (!s) return;
     const buf = Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data);
+    const s = watching.get(w);
     if (isBinary) {
       // Keystrokes only while the student has handed over control.
-      if (s.controller === w) s.write(buf);
+      if (s?.controller === w) s.write(buf);
       return;
     }
     let msg;
@@ -219,6 +249,11 @@ export function addWatcher(userId: string, ws: WebSocket, name: string) {
     } catch {
       return;
     }
+    if (msg.type === "ping") {
+      sendJson(ws, { type: "pong" });
+      return;
+    }
+    if (!s) return;
     if (msg.type === "release-control") {
       dropControl(w);
       return;

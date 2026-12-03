@@ -14,6 +14,10 @@ import { TERMINAL_LINE_HEIGHT, terminalFontFamily } from "./font";
 type Status = "connecting" | "live" | "waiting" | "closed" | "error";
 type Control = "none" | "pending" | "granted" | "denied" | "busy";
 
+/** Ping the runner this often; a connection silent for STALE_MS is dead. */
+const PING_MS = 10_000;
+const STALE_MS = 25_000;
+
 /**
  * A student's terminal for the teacher (runner `/watch`). Read-only by
  * default; "Take over" asks the student, and only if they allow it are
@@ -81,6 +85,36 @@ export function WatchTerminal({
     if (!term || session === 0) return;
     let ws: WebSocket | null = null;
     let closedByUs = false;
+    let lastMsg = Date.now();
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    // A proxy or a sleeping laptop can drop the connection without a close
+    // event: the view would say "live" and never change again. Ping, and
+    // reconnect when nothing (not even the pong) came back in time.
+    const reconnect = (delay: number) => {
+      if (closedByUs || retry) return;
+      retry = setTimeout(() => setSession((s) => s + 1), delay);
+    };
+    const heartbeat = setInterval(() => {
+      if (closedByUs || !ws) return;
+      if (Date.now() - lastMsg > STALE_MS) {
+        ws.close();
+        reconnect(0);
+      } else if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: "ping" }));
+      }
+    }, PING_MS);
+    // Back from another tab / sleep: check right away instead of waiting.
+    const onVisible = () => {
+      if (
+        document.visibilityState === "visible" &&
+        ws &&
+        Date.now() - lastMsg > STALE_MS
+      ) {
+        ws.close();
+        reconnect(0);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
     setStatus("connecting");
     setControl("none");
     void (async () => {
@@ -91,6 +125,7 @@ export function WatchTerminal({
         ws.binaryType = "arraybuffer";
         wsRef.current = ws;
         ws.onmessage = (ev) => {
+          lastMsg = Date.now();
           if (ev.data instanceof ArrayBuffer) {
             term.write(new Uint8Array(ev.data));
             return;
@@ -102,6 +137,7 @@ export function WatchTerminal({
             cwd?: string;
             state?: Control;
           };
+          if (msg.type === "pong") return;
           if (msg.type === "session") {
             term.reset();
             if (msg.cols && msg.rows) term.resize(msg.cols, msg.rows);
@@ -119,18 +155,26 @@ export function WatchTerminal({
             if (msg.state === "granted") term.focus();
           }
         };
+        ws.onopen = () => (lastMsg = Date.now());
         ws.onclose = () => {
-          if (!closedByUs) setStatus("closed");
           setControl("none");
           term.options.disableStdin = true;
+          if (closedByUs) return;
+          // Runner restart, network blip: try again on our own.
+          setStatus("closed");
+          reconnect(3_000);
         };
         ws.onerror = () => setStatus("error");
       } catch {
         setStatus("error");
+        reconnect(5_000);
       }
     })();
     return () => {
       closedByUs = true;
+      clearInterval(heartbeat);
+      clearTimeout(retry);
+      document.removeEventListener("visibilitychange", onVisible);
       ws?.close();
       wsRef.current = null;
     };
@@ -165,7 +209,7 @@ export function WatchTerminal({
         ) : status === "connecting" ? (
           "Connecting…"
         ) : (
-          "Disconnected."
+          "Disconnected — reconnecting…"
         )}
         <span className="ml-auto flex items-center gap-2">
           {control === "pending" && "Waiting for the student to allow it…"}
